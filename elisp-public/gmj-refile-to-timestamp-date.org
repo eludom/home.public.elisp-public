@@ -1,0 +1,60 @@
+ I want a way to quickly moved items in my tree-structured org mode diary to the date for which they currently have the active timestamp, e.g. I want something that will move the "Donate..." entry from 2026-12-01 to 2026-12-02. What are some options and key-bindings?
+
+#+begin_example org 
+ ** 2026-12 December
+ *** 2026-12-01 Tuesday
+ **** TODO [#C] Donate more to Reason, renew subscription             :dic:
+  SCHEDULED: <2026-12-02 Wed>
+  [2026-12-01 Tue 19:18]
+  Move form cherry to dan as main machine
+ *** 2026-12-02 Wednesday
+ **** IN-PROGRESS [#A] Move form cherry to dan as main machine
+#+end_example
+
+  Response from: deepseek/deepseek-v4.1-flash-1017
+
+  The clean way is a small custom command that (1) grabs the active timestamp from the entry, (2) jumps to (or creates) the matching =org-datetree= date heading, and (3) refiles the subtree there with =org-refile=.
+
+** Custom command + keybinding (recommended)
+
+  #+begin_src elisp
+  (defun my/org-refile-to-timestamp-date ()
+    "Refile the current entry to the date heading of its active timestamp."
+    (interactive)
+    (let* ((file (buffer-file-name))
+           (ts (save-excursion
+                 (org-back-to-heading t)
+                 (and (re-search-forward
+                       org-ts-regexp
+                       (save-excursion (org-end-of-subtree t) (point))
+                       t)
+                      (match-string 0))))
+           pos)
+      (unless ts
+        (user-error "No active timestamp in this entry"))
+      (let ((date (calendar-gregorian-from-absolute
+                   (org-time-string-to-absolute ts))))
+        (save-excursion
+          (save-restriction
+            (widen)
+            (goto-char (point-min))
+            (org-datetree-find-date-create date)   ; creates headings if needed
+            (setq pos (copy-marker (point))))))
+      (org-refile nil nil (list nil file nil pos))))
+
+  (with-eval-after-load 'org
+    (define-key org-mode-map (kbd "C-c D") #'my/org-refile-to-timestamp-date))
+  #+end_src
+
+  #+RESULTS:
+  : my/org-refile-to-timestamp-date
+
+ It uses =org-datetree-find-date-create=, whose defaults (=%Y=, =%Y-%m %B=, =%Y-%m-%d %A=) match exactly the tree shape in your example (=** 2026-12 December= / =*** 2026-12-02 Wednesday=). So placing point anywhere in the =Donate...= entry and hitting =C-c D= moves it to the 2026-12-02 heading, creating the month/day headings if they don't yet exist.
+
+
+** Other notes
+  - The timestamp is left untouched by =org-refile=, which is usually what you want.
+  - If you have several entries to move at once, mark them in the agenda and use =B r= (=org-agenda-bulk-action= → refile) — but you still pick a single target, so for date-by-timestamp moves the custom command is the better fit.
+  - If your timestamps are sometimes inactive (=[...]=), swap =org-ts-regexp= for =org-ts-regexp-both= in the function.
+  - Bind the command to something memorable — =C-c D= for "date" is a common choice, but any free =C-c <letter>= works.
+:END:
