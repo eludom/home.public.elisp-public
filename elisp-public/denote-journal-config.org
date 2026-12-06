@@ -76,3 +76,6 @@ Run agenda just for denote journal entries
 
 #+end_src
 
+* List/copies of recent journal entries
+
+
