@@ -1,0 +1,121 @@
+This defines functions to display the most recent denote journal entries with headings.
+
+
+1. Interactive Buffer (M-x my/denote-journal-headings)
+	• Displays the last 14 days (or use C-u 30 M-x my/denote-journal-headings for 30 days).
+	• Press RET or click on any heading to jump straight to that entry in its original file. Press q to close.
+
+    C-c n J is bound to my/denote-journal-headings)
+
+2. Persistent Org Document (Dynamic Block)
+	• Paste this block into any Org file (such as a Journal Index note) and press C-c C-c on the #+BEGIN: line to refresh it:
+
+#+begin_src org 
+  ,* Recent Journal Entries
+  ,#+BEGIN: denote-journal-headings :limit 14
+  ,#+END:
+  #+end_src
+
+#+begin_src elisp :results none
+  (defun my/denote-journal--recent-files (&optional limit)
+    "Return the LIMIT most recent Denote journal files."
+    (require 'denote)
+    (require 'denote-journal nil t)
+    (let* ((count (or limit 14))
+           (journal-dir (cond
+                         ((fboundp 'denote-journal-directory) (denote-journal-directory))
+                         ((and (boundp 'denote-journal-directory) denote-journal-directory)
+                          denote-journal-directory)
+                         (t (expand-file-name "journal" denote-directory)))))
+      (when (file-directory-p journal-dir)
+        (seq-take
+         (sort (directory-files journal-dir t "_journal.*\\.org$") #'string>)
+         count))))
+
+  (defun my/denote-journal-headings-jump ()
+    "Jump to the target file and heading stored at point."
+    (interactive)
+    (let ((file (get-text-property (point) 'denote-target-file))
+          (heading (get-text-property (point) 'denote-target-heading)))
+      (cond
+       ((and file heading)
+        (find-file file)
+        (goto-char (point-min))
+        (when (re-search-forward
+               (concat "^\\*+\\s-+" (regexp-quote heading) "\\s-*$") nil t)
+          (goto-char (line-beginning-position))
+          (when (fboundp 'org-fold-show-entry)
+            (org-fold-show-entry))))
+       (file
+        (find-file file))
+       (t
+        (org-open-at-point)))))
+
+  (defun my/denote-journal-headings (&optional count)
+    "List all Org headings from the COUNT most recent Denote journal entries."
+    (interactive "p")
+    (let* ((limit (if (= count 1) 14 count))
+           (files (my/denote-journal--recent-files limit))
+           (buf (get-buffer-create "*Denote Journal Headings*")))
+      (with-current-buffer buf
+        (let ((inhibit-read-only t))
+          (erase-buffer)
+          (org-mode)
+          (dolist (file files)
+            (let ((title (denote-retrieve-title-or-filename file 'org))
+                  (headings '()))
+              (with-temp-buffer
+                (insert-file-contents file)
+                (goto-char (point-min))
+                (while (re-search-forward "^\\(\\*+\\)\\s-+\\(.*\\)$" nil t)
+                  (push (cons (match-string 1) (match-string 2)) headings)))
+              (when headings
+                (insert (propertize (format "* [[file:%s][%s]]\n" file title)
+                                    'denote-target-file file))
+                (dolist (h (nreverse headings))
+                  (let ((stars (car h))
+                        (raw-heading (cdr h)))
+                    (insert (propertize (format "%s* %s\n" stars raw-heading)
+                                        'denote-target-file file
+                                        'denote-target-heading raw-heading)))))))
+          (org-align-tags t)
+          (goto-char (point-min)))
+        (read-only-mode 1)
+        (local-set-key (kbd "RET") #'my/denote-journal-headings-jump)
+        (local-set-key (kbd "<mouse-1>") #'my/denote-journal-headings-jump)
+        (local-set-key (kbd "q") #'quit-window))
+      (pop-to-buffer buf)))
+
+  ;; Org Dynamic Block version for persistent documents
+  (defun org-dblock-write:denote-journal-headings (params)
+    "Dynamic block to list clean headings from recent Denote journal files."
+    (let* ((limit (or (plist-get params :limit) 14))
+           (files (my/denote-journal--recent-files limit)))
+      (dolist (file files)
+        (let ((title (denote-retrieve-title-or-filename file 'org))
+              (headings '()))
+          (with-temp-buffer
+            (insert-file-contents file)
+            (goto-char (point-min))
+            (while (re-search-forward "^\\(\\*+\\)\\s-+\\(.*\\)$" nil t)
+              (push (cons (match-string 1) (match-string 2)) headings)))
+          (when headings
+            (insert (propertize (format "** [[file:%s][%s]]\n" file title)
+                                'denote-target-file file))
+            (dolist (h (nreverse headings))
+               (let ((stars (car h))
+                    (raw-heading (cdr h)))
+                (insert (propertize (format "%s** %s\n" stars raw-heading)
+                                    'denote-target-file file
+                                    'denote-target-heading raw-heading)))))))
+      (org-align-tags t)))
+#+end_src
+
+#+RESULTS:
+: org-dblock-write:denote-journal-headings
+ 
+
+#+begin_src elisp :results none
+(define-key global-map (kbd "C-c n J") #'my/denote-journal-headings)
+#+end_src
+
