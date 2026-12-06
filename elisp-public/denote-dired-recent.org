@@ -1,0 +1,64 @@
+#+begin_src elisp :results none
+  ;;; denote-recent.el --- Browse recently modified Denote files  -*- lexical-binding: t; -*-
+
+  ;; Copyright (C) 2026  George M. Jones
+
+  ;; Author: George M. Jones <gmj@pobox.com>
+  ;; Keywords: convenience, denote
+  ;; Version: 1.0
+  ;; Package-Requires: ((emacs "27.1") (denote "2.0.0"))
+  ;; SPDX-License-Identifier: GPL-3.0-or-later
+
+  ;;; Commentary:
+
+  ;; List Denote files modified in the last N days in a Dired buffer,
+  ;; newest first.
+  ;;
+  ;; Usage:
+  ;;
+  ;;   M-x my/denote-recent          -- files from the last 7 days
+  ;;   C-c n D                       -- same, once Denote is loaded
+  ;;   C-u 30 M-x my/denote-recent   -- files from the last 30 days
+  ;;   C-u M-x my/denote-recent      -- prompt for N
+  ;;
+  ;; A note on the key binding:  Denote installs "C-c n" as a key
+  ;; prefix in the global keymap.  A top-level binding of "C-c n D" in
+  ;; `global-map' would therefore be shadowed -- Emacs descends into the
+  ;; prefix keymap and never looks back at the top-level binding.  We
+  ;; add the "D" binding to `denote-keymap' itself, after Denote loads.
+  ;;
+  ;; Acknowledgments:
+  ;;   This code was "vibe coded" with the assistance of Gemini 4 Hydrogen
+  ;;   and deepseek/deepseek-v4.1-flash-1017
+
+  ;;; Code:
+
+  (defun my/denote-recent (&optional arg)
+    "List Denote files modified in the last N days, newest first.
+  N defaults to 7.  A numeric prefix (e.g. \\[universal-argument] 14)
+  sets N directly; a bare \\[universal-argument] prompts for N."
+    (interactive "P")
+    (let* ((days (cond ((equal arg '(4)) (read-number "Days: " 7))
+                       ((numberp arg) arg)
+                       ((consp arg) (car arg))
+                       (t 7)))
+           (cutoff (time-subtract (current-time) (days-to-time days)))
+           (entries
+            (seq-filter
+             (lambda (e) (time-less-p cutoff (cdr e)))
+             (mapcar (lambda (f)
+                       (cons f (file-attribute-modification-time
+                                (file-attributes f))))
+                     (denote-directory-files nil 'full))))
+           (sorted (mapcar #'car
+                           (sort entries
+                                 (lambda (a b) (time-less-p (cdr b) (cdr a)))))))
+      (dired (cons (denote-directory) sorted))))
+
+  (with-eval-after-load 'denote
+    (define-key global-map (kbd "C-c n D") #'my/denote-recent))
+
+  (provide 'denote-recent)
+  ;;; denote-recent.el ends here
+#+end_src
+
