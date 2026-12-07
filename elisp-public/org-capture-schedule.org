@@ -1,0 +1,126 @@
+#+begin_src elisp :results none
+  ;;; org-capture-schedule.el --- Chain org-capture entries after the previous one  -*- lexical-binding: t; -*-
+
+  ;; Copyright (C) 2026  George M. Jones
+
+  ;; Author: George M. Jones <gmj@pobox.com>
+  ;; Maintainer: George M. Jones <gmj@pobox.com>
+  ;; Keywords: calendar, convenience, outlines
+  ;; Version: 0.1.0
+  ;; Package-Requires: ((emacs "27.1") (org "9.0"))
+  ;; URL: https://github.com/gmj/org-capture-schedule
+  ;; SPDX-License-Identifier: GPL-3.0-or-later
+
+  ;;; Commentary:
+
+  ;; Typing start and end times for every new capture got tedious, so this
+  ;; library teaches `org-capture' to look at the last scheduled item for
+  ;; today, start the new entry when that one ends, and default to a
+  ;; one-hour duration.
+  ;;
+  ;; Planned as a `datetree' in `schedule.org', a typical capture now looks
+  ;; like:
+  ;;
+  ;;     * Some meeting
+  ;;       <2024-01-15 Mon 10:00>--<2024-01-15 Mon 11:00>
+  ;;
+  ;; with the timestamps filled in automatically.
+  ;;
+  ;; Setup:
+  ;;
+  ;;     (require 'org-capture-schedule)
+  ;;
+  ;; This adds an `org-capture' template under the key "s" that inserts a
+  ;; new entry into `my-schedule-file' as a `datetree' under today's date.
+  ;; The entry's active timestamp range begins when the last entry for
+  ;; today ends (or, if there is none, at the next full hour) and runs for
+  ;; one hour.
+  ;;
+  ;; I maintain this as an Org document, tangled by my init to a
+  ;; =.el= on =load-path=, where it is then =(require='d.  If you are not
+  ;; using that setup, either tangle it yourself or save the src block
+  ;; as =org-capture-schedule.el= by hand -- the file name and =provide=
+  ;; symbol must match.  Loading the file runs the top-level
+  ;; =add-to-list=, so there is no function to call.  The
+  ;; =;;;###autoload= cookie does nothing unless you generate autoloads;
+  ;; being on =load-path= is not enough, so =require= it.
+  ;;
+  ;; Acknowledgements:
+  ;;
+  ;;   Vibe coded with deepseek/deepseek-v4.1-flash
+
+  ;;; Code:
+
+  (require 'org)
+  (require 'org-capture)
+
+  (defgroup my-schedule nil
+    "Chain `org-capture' entries after the previous scheduled entry."
+    :group 'org
+    :prefix "my-schedule-")
+
+  (defcustom my-schedule-file
+    (expand-file-name "~/Org/schedule.org")
+    "File that holds scheduled entries."
+    :type 'file
+    :group 'my-schedule)
+
+  (defun my-schedule--last-end-time ()
+    "Return the latest end time for today in `my-schedule-file', or nil.
+
+  If an entry has no explicit end time, its start time is used, so a
+  new entry will begin at the same time as that entry."
+    (let ((today  (format-time-string "%Y-%m-%d"))
+          (latest nil))
+      (when (file-exists-p my-schedule-file)
+        (with-temp-buffer
+          (insert-file-contents my-schedule-file)
+          (goto-char (point-min))
+          (while (re-search-forward
+                  (concat "<\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)"
+                          "[^>]*? "
+                          "\\([0-9]\\{2\\}:[0-9]\\{2\\}\\)"
+                          "\\(?:-\\([0-9]\\{2\\}:[0-9]\\{2\\}\\)\\)?")
+                  nil t)
+            (let ((date (match-string 1))
+                  (time (or (match-string 3) (match-string 2))))
+              (when (string= date today)
+                (let ((ts (org-time-string-to-time (concat date " " time))))
+                  (when (or (null latest) (time-less-p latest ts))
+                    (setq latest ts))))))))
+      latest))
+
+  (defun my-schedule-next-start ()
+    "Return the start time for a new scheduled entry.
+
+  If today already has a scheduled entry in `my-schedule-file', start
+  when that one ends.  Otherwise, round up to the next full hour."
+    (or (my-schedule--last-end-time)
+        (let ((now (decode-time)))
+          (when (or (> (nth 0 now) 0) (> (nth 1 now) 0))
+            (setf (nth 2 now) (1+ (nth 2 now))  ; hour
+                  (nth 1 now) 0                 ; minute
+                  (nth 0 now) 0))               ; second
+          (encode-time now))))
+
+  (defun my-schedule-next-range ()
+    "Return a one-hour active timestamp range starting at the next slot.
+
+  The returned string is suitable for insertion into an `org-capture'
+  template, e.g. \"<2024-01-15 Mon 10:00>--<2024-01-15 Mon 11:00>\"."
+    (let ((start (my-schedule-next-start)))
+      (concat (format-time-string "<%Y-%m-%d %a %H:%M>" start)
+              "--"
+              (format-time-string "<%Y-%m-%d %a %H:%M>"
+                                  (time-add start 3600)))))
+
+  ;;;###autoload
+  (add-to-list 'org-capture-templates
+               '("s" "Schedule" entry
+                 (file+datetree "~/Org/private/agenda-files/schedule.org")
+                 "* %?\n%(my-schedule-next-range)\n")
+               t)
+
+  (provide 'org-capture-schedule)
+  ;;; org-capture-schedule.el ends here
+#+end_src
