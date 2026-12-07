@@ -1,0 +1,7 @@
+Prepare this for publication on github:
+- Use standard formatting
+-  document using standard headers, commands and docstrings
+- add author and copyright as "George M. Jones <gmj@pobox.com>"
+- and acknowldge that it was vibe coded with the model that is processing this
+- Add SPDX-License-Identifier: GPL-3.0-or-later
+  
