@@ -1,0 +1,108 @@
+#+title:      Add last-modified to denote files
+#+date:       [2026-12-08 Tue 07:58]
+#+filetags:   :emacs:
+#+identifier: 20261208T075800
+#+last-modified: [2026-12-08 Tue 09:56]
+
+
+
+I want to add a date stamp for last write following the last "#+..." header and have it updated with every write. 
+
+#+begin_src elisp :results none
+      ;;;; last-modified header for org/denote notes
+
+      (defcustom my/note-last-modified-idle-seconds 600
+        "Seconds of idle time before auto-refreshing and saving notes."
+        :type 'integer)
+
+      (defcustom my/note-last-modified-require-denote nil
+        "When non-nil, only stamp buffers recognized as denote notes."
+        :type 'boolean)
+
+      (defun my/note-last-modified-p ()
+        "Non-nil if the current buffer should receive a last-modified stamp."
+        (and buffer-file-name
+             (derived-mode-p 'org-mode)
+             (or (not my/note-last-modified-require-denote)
+                 (and (fboundp 'denote-file-is-note-p)
+                      (denote-file-is-note-p buffer-file-name)))))
+
+    (defun my/update-last-modified (&optional buffer)
+    "Insert or refresh the =#+last-modified' keyword in BUFFER.
+  Only the first 10 lines are considered.  If the keyword is absent it
+  is inserted immediately after the last other =#+...' header.  A blank
+  line is ensured after the keyword line.  Interactively, use the
+  current buffer."
+    (interactive)
+    (with-current-buffer (or buffer (current-buffer))
+      (if (not (my/note-last-modified-p))
+          (when (called-interactively-p 'interactive)
+            (message "Not a stampable note buffer: %s" (buffer-name)))
+        (let* ((case-fold-search t)
+               (stamp (format-time-string "#+last-modified: [%Y-%m-%d %a %H:%M]"))
+               (bound (save-excursion
+                        (goto-char (point-min))
+                        (forward-line 10)
+                        (point-marker))))
+          (unwind-protect
+              (save-excursion
+                ;; 1. Refresh an existing keyword, or insert a new one.
+                (goto-char (point-min))
+                (if (re-search-forward "^#\\+last-modified:.*$" bound t)
+                    (unless (string= (match-string 0) stamp)
+                      (replace-match stamp t t))
+                  (goto-char (point-min))
+                  (let ((last (point-min)))
+                    (while (re-search-forward "^#\\+.*$" bound t)
+                      (setq last (point)))
+                    (goto-char last)
+                    (cond ((bolp) nil)           ; no headers at all
+                          ((eobp) (insert "\n"))  ; last line has no newline
+                          (t (forward-char 1)))   ; skip that line's newline
+                    (insert stamp "\n")))
+                ;; 2. Guarantee a blank line after the keyword line.
+                (goto-char (point-min))
+                (when (re-search-forward "^#\\+last-modified:.*$" bound t)
+                  (goto-char (match-end 0))
+                  (cond ((eobp) (insert "\n\n"))
+                        ((looking-at-p "\n[ \t]*\n") nil)
+                        (t (insert "\n")))))
+            (set-marker bound nil))
+          (when (called-interactively-p 'interactive)
+            (message "Stamped: %s" stamp))))))
+
+  (defun my/note-save-update-last-modified ()
+        "Refresh the stamp on every save."
+        (my/update-last-modified))
+
+      (add-hook 'before-save-hook #'my/note-save-update-last-modified)
+
+      (defun my/note-idle-stamp-and-save ()
+        "On idle, refresh the stamp and save the current note buffer."
+        (when (my/note-last-modified-p)
+          (my/update-last-modified)
+          (when (buffer-modified-p)
+            (save-buffer))))
+
+      (defvar my/note-last-modified-idle-timer nil)
+
+      (defun my/note-start-idle-timer ()
+        "Start (or restart) the idle stamp/save timer."
+        (interactive)
+        (when (timerp my/note-last-modified-idle-timer)
+          (cancel-timer my/note-last-modified-idle-timer))
+        (setq my/note-last-modified-idle-timer
+              (run-with-idle-timer my/note-last-modified-idle-seconds t
+                                   #'my/note-idle-stamp-and-save)))
+
+      (my/note-start-idle-timer)
+#+end_src
+
+
+Usage / testing:
+
+- =M-x my/update-last-modified= — stamps the current buffer immediately and reports what it did.
+- =M-x my/note-start-idle-timer= — (re)starts the idle timer; change the timeout with =M-x customize-variable my/note-last-modified-idle-seconds=.
+- Explicit saves still work via =before-save-hook=.
+
+
